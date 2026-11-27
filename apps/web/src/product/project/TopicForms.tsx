@@ -20,7 +20,7 @@ type Work = { unit_id: number; title: string; form: FormKey; state: string | nul
 export type FormsView = {
   planned: boolean; forms: FormKey[]; body_source?: "new" | "published_article"; writer?: string; persona_id?: number; started?: boolean;
   import?: { title: string; url: string | null; images: { alt: string; src: string }[] } | null;
-  long_article?: { state: "ready" | "failed"; variant_id?: number; reason?: string } | null;
+  long_article?: { state: "ready" | "failed"; variant_id?: number; reason?: string; body_revision_no?: number } | null;
   body?: { unit_id: number; title: string; state: string | null; label: string | null; final_master_id: number | null; final_revision_no: number | null; review_url: string } | null;
   works?: Work[];
 };
@@ -161,7 +161,7 @@ export function BodyCard({ projectId, readOnly }: { projectId: number; readOnly:
       <FormTicks value={data.forms} locked={locked} disabled={readOnly || busy} onChange={forms => { if (forms.length) void act(() => api.put(`/content-projects/${projectId}/forms`, { forms })); else setIssue("至少留一种"); }} />
       <p className="mt-1.5 text-xs text-slate-500">{data.started ? "本体已定稿：补勾的形态从当前定稿本体派生、马上开工；已开始的不能取消。" : "本体定稿时以这里的勾选为准开工；在那之前随便改。"}</p>
     </div>
-    {data.forms.includes("long_article") && data.started && <p className="text-xs text-slate-600">长文：{data.long_article?.state === "ready" ? "公众号版本已出，在本体作品的渠道变体里看。" : data.long_article?.state === "failed" ? `公众号版本没出成（${data.long_article.reason}），可在本体作品的渠道变体里手动出。` : "出平台版本中…"}</p>}
+    {data.forms.includes("long_article") && data.started && <p className="text-xs text-slate-600">长文：{data.long_article?.state === "ready" ? `公众号版本已${data.long_article.body_revision_no ? `按本体第 ${data.long_article.body_revision_no} 版` : ""}出，本体每次定稿都会跟着出新版，在本体作品的渠道变体里看。` : data.long_article?.state === "failed" ? `公众号版本没出成（${data.long_article.reason}），可在本体作品的渠道变体里手动出。` : "出平台版本中…"}</p>}
     {works.length > 0 && <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">{works.map(work => <li key={work.unit_id} className="flex flex-wrap items-center gap-2 p-3">
       <span className="rounded-pill bg-slate-100 px-2 py-0.5 text-xs">{LABEL[work.form]}</span>
       <Link className="font-medium text-indigo-700 underline" to={`/projects/${projectId}/units/${work.unit_id}/production?workstep=plan`}>{work.title}</Link>

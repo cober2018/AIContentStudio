@@ -176,3 +176,33 @@ def test_writing_standard_is_one_shared_skill(client, db_session, setup):
     video = video_chain.brief(db_session, user, project, units["video_portrait"].id)["form"]["writing_standard"]
     assert graphic["version"] == video["version"] and graphic["skill"] == "craft-writing"
     assert db_session.get(ContentProject, project).form_plan_json["forms"] == ["graphic_cards", "video_portrait"]
+
+
+def test_long_article_follows_each_final_body(client, db_session, setup):
+    from app.models import ChannelVariantRevision
+    from app.seed import seed_v1_channel_profiles
+
+    seed_v1_channel_profiles(db_session)
+    user, persona, project = setup
+    client.post(f"/api/v1/content-projects/{project}/forms", json={"persona_id": persona, "forms": ["long_article", "graphic_cards"]})
+    body = _units(db_session, project)["body"]
+    _finalize(client, db_session, user, project, body.id)
+    first = client.get(f"/api/v1/content-projects/{project}/forms").json()["long_article"]
+    assert first["state"] == "ready" and first["body_revision_no"] == 1, first
+    client.post(f"/api/v1/content-projects/{project}/units/{body.id}/article-chain/decision",
+                json={"decision": "changes", "notes": [{"note": "结果表加 2026 年"}]})
+    _finalize(client, db_session, user, project, body.id, _body_doc(table="样本 2018-2026 年，IC 均值 0.030 与 0.029"))
+    second = client.get(f"/api/v1/content-projects/{project}/forms").json()["long_article"]
+    assert second["state"] == "ready" and second["body_revision_no"] == 2, second
+    rows = db_session.query(ChannelVariantRevision).filter_by(content_unit_id=body.id, variant_key="wechat.article.primary").order_by(ChannelVariantRevision.revision_no).all()
+    assert [row.revision_no for row in rows] == [1, 2]
+    assert "2026" in str(rows[-1].payload_json) and "2026" not in str(rows[0].payload_json)
+
+
+def test_writing_skills_point_to_the_standard_and_it_is_readable():
+    from app.services.creative_mcp import CraftSkillInput
+    from app.services.studio_creative_catalog import load_skill
+
+    CraftSkillInput(skill="craft-writing")
+    for ref in ("studio.text.article-write@2", "studio.text.longform@3", "studio.graphic.card-plan@3", "studio.video.script@4"):
+        assert "craft-writing" in load_skill(ref)["instruction"]

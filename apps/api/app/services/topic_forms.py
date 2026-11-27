@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
-from ..models import ContentMasterRevision, ContentProject, ContentUnit, SystemSetting, User
+from ..models import ChannelVariantRevision, ContentMasterRevision, ContentProject, ContentUnit, SystemSetting, User
 
 FORMS = {"long_article": "长文", "graphic_cards": "图卡", "video_landscape": "横版视频", "video_portrait": "竖版视频"}
 # Forms that are their own work; 长文 is the body itself.
@@ -287,6 +287,9 @@ def body_finalized(db: Session, user: User, unit: ContentUnit) -> None:
     record_project_event(db, project_id=project.id, event_type="body.updated", actor=user.email, entity_type="content_unit",
                          entity_id=unit.id, payload={"master_id": final.id, "revision_no": final.revision_no})
     db.commit()
+    if "long_article" in plan["forms"]:
+        # 长文 is the body itself, so its 公众号 version follows each new final body (other forms only get 「本体已更新」).
+        _long_article(db, user, project, unit)
 
 
 def _long_article(db: Session, user: User, project: ContentProject, body: ContentUnit) -> None:
@@ -303,14 +306,23 @@ def _long_article(db: Session, user: User, project: ContentProject, body: Conten
         # block for block instead (same words, same order), saved as an ordinary edited version.
         mechanical = preview["payload"] is not None
         payload = preview["payload"] if mechanical else _wechat_payload(master, preview["asset_refs"])
+        head = db.scalar(select(ChannelVariantRevision).where(ChannelVariantRevision.content_unit_id == body.id,
+                                                              ChannelVariantRevision.variant_key == "wechat.article.primary")
+                         .order_by(ChannelVariantRevision.revision_no.desc()).limit(1))
+        if head is not None and head.source_master_revision_id == master.id:
+            result.update(state="ready", variant_id=head.id)  # already put out from this body revision
+            raise _Done
+        asset_refs = _keep_cover(db, head, preview["asset_refs"])
         saved = channel_variants.save_revision(db, project_id=project.id, unit_id=body.id, user=user, payload={
-            "variant_key": "wechat.article.primary", "expected_revision": 0, "source_master_revision_id": master.id,
+            "variant_key": "wechat.article.primary", "expected_revision": head.revision_no if head else 0, "source_master_revision_id": master.id,
             "expected_source_payload_hash": master.payload_hash, "expected_source_context_hash": master.context_hash,
             "expected_profile_hash": preview["profile_hash"], "channel_id": "wechat", "content_form": "article",
             "idempotency_key": f"long-article:{master.id}", "source_kind": "deterministic_adapt" if mechanical else "manual_edit",
-            "payload": payload, "asset_refs": preview["asset_refs"], "evidence_refs": preview["evidence_refs"],
+            "payload": payload, "asset_refs": asset_refs, "evidence_refs": preview["evidence_refs"],
             "edit_summary": {} if mechanical else {"long_article": "body blocks carried over"}})
-        result.update(state="ready", variant_id=saved["id"])
+        result.update(state="ready", variant_id=saved["id"], body_revision_no=master.revision_no)
+    except _Done:
+        pass
     except HTTPException as exc:
         db.rollback()
         detail = exc.detail if isinstance(exc.detail, dict) else {"message": str(exc.detail)}
@@ -320,6 +332,25 @@ def _long_article(db: Session, user: User, project: ContentProject, body: Conten
     plan["long_article"] = result
     _save_plan(project, plan)
     db.commit()
+
+
+class _Done(Exception):
+    pass
+
+
+def _keep_cover(db: Session, head, refs: list[dict]) -> list[dict]:
+    """A cover the user put on the previous 公众号 version stays on the new one; nothing else is carried over."""
+    from ..models import ChannelVariantAssetRef
+
+    if head is None or any(ref.get("role") == "cover" for ref in refs):
+        return refs
+    cover = db.scalar(select(ChannelVariantAssetRef).where(ChannelVariantAssetRef.variant_revision_id == head.id,
+                                                          ChannelVariantAssetRef.role == "cover"))
+    if cover is None:
+        return refs
+    return [{"material_revision_id": cover.material_revision_id, "content_hash_snapshot": cover.content_hash_snapshot, "role": "cover",
+             "slot_key": "cover", "sort_order": 0, "placement": {"usage": "cover"}},
+            *[{**ref, "sort_order": ref["sort_order"] + 1} for ref in refs]]
 
 
 def _wechat_payload(master: ContentMasterRevision, asset_refs: list[dict]) -> dict:

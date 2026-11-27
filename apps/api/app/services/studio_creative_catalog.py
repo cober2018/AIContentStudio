@@ -186,6 +186,14 @@ for _trial_key in ("studio.video.script", "studio.video.shot-director"):
     _trial_resource.update(version="3", ref=_ref(_trial_key, 3))
     SKILLS[_trial_resource["ref"]] = _trial_resource
 
+# One body, four forms (topic-one-body-four-forms): these writing methods point to the shared standard craft-writing
+# and drop the sentences it now covers; earlier versions stay byte-identical and saved defaults do not move.
+for _trial_key, _previous, _next in (("studio.text.article-write", 1, 2), ("studio.text.longform", 2, 3),
+                                     ("studio.graphic.card-plan", 2, 3), ("studio.video.script", 3, 4)):
+    _trial_resource = copy.deepcopy(SKILLS[_ref(_trial_key, _previous)])
+    _trial_resource.update(version=str(_next), ref=_ref(_trial_key, _next))
+    SKILLS[_trial_resource["ref"]] = _trial_resource
+
 # Commerce methods absorbed from clipforge (forms, hooks, channels, category shots); @1 stays byte-identical.
 for _trial_key in ("studio.video.product-script", "studio.video.product-shots"):
     _trial_resource = copy.deepcopy(SKILLS[_ref(_trial_key)])

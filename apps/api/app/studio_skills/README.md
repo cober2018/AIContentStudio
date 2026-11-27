@@ -16,3 +16,5 @@ Skills belong to one system — product, persona or shared (`studio_creative_cat
 Workflow remains Recipe truth. Skills propose results; domain services own explicit acceptance. Contracts and provenance hashes are frozen in Attempt receipts. Existing API startup is unchanged; packages ship as application data with no new dependency or migration.
 
 Change landscape-cover-four-three (2026-11-07) adds `studio.persona.publish-copy@1` (persona video publish copy: title ≤30, cover text ≤12, description ≤300) and `studio.persona.graphic-copy@1` (graphic publish copy: title ≤30, lead ≤120, no cover text); each work keeps one general copy, saved with `save_publish_copy`; no stage, read through `get_craft_skill`.
+
+Change topic-one-body-four-forms (2026-11-28) adds `studio.text.article-write@2`, `studio.text.longform@3`, `studio.graphic.card-plan@3` and `studio.video.script@4`: each points to the shared, platform-independent writing standard `craft-writing` (apps/api/craft_skills/craft-writing) and drops the sentences it now covers; card-plan@3 fixes 图卡 to 3:4 and 3–6 cards. Earlier versions stay byte-identical; saved defaults and stage bindings do not switch.
