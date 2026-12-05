@@ -359,6 +359,18 @@ def test_tools_list_is_the_exact_restricted_whitelist(mcp_environment, mcp_clien
             assert tool["inputSchema"]["additionalProperties"] is False
 
 
+def test_unknown_notifications_are_ignored_without_a_reply(mcp_environment, mcp_clients):
+    client = mcp_clients()
+    with _no_business_writes(mcp_environment):
+        _ready(client)
+        response = _rpc(client, "notifications/roots/list_changed", notification=True)
+        _assert_response(response, 202)
+        assert response.content == b""
+        response = _rpc(client, "tools/list")
+        _assert_response(response)
+        assert {tool["name"] for tool in response.json()["result"]["tools"]} == TOOL_NAMES
+
+
 @pytest.mark.parametrize("name", FORBIDDEN_TOOLS)
 def test_unknown_and_forbidden_tools_are_rejected_without_writes(mcp_environment, mcp_clients, name):
     env, client = mcp_environment, mcp_clients()

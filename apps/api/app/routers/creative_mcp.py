@@ -144,6 +144,11 @@ def _dispatch(request: Request, db: Session, binding: service.Binding, message: 
         raise service.MCPError("creative_mcp_protocol_unsupported", "protocol", rpc_code=-32602)
     notification = "id" not in message
     if notification:
+        if isinstance(method, str) and method.startswith("notifications/") and method not in {
+                "notifications/initialized", "notifications/cancelled"}:
+            # JSON-RPC forbids replying to notifications; clients such as Antigravity send
+            # notifications/roots/list_changed and drop the connection on an error reply.
+            return None
         if method not in {"notifications/initialized", "notifications/cancelled"}:
             raise service.MCPError("creative_mcp_notification_invalid", "invalid_request")
         _params(params, set() if method == "notifications/initialized" else {"requestId", "reason"})

@@ -58,7 +58,7 @@ def main() -> None:
             body = response.read(MAX_BYTES + 1)
             if len(body) > MAX_BYTES:
                 raise ValueError("response_too_large")
-            if body:
+            if body and "id" in message:  # never answer a notification
                 result = json.loads(body)
                 if not isinstance(result, dict):
                     raise ValueError("response_invalid")
