@@ -28,7 +28,6 @@ def upgrade():
 
 def downgrade():
     with op.batch_alter_table("content_master_revision") as batch:
-        batch.drop_constraint("fk_master_source_body_revision", type_="foreignkey")
         batch.drop_column("source_body_revision_id")
     with op.batch_alter_table("content_unit") as batch:
         batch.drop_column("form")
