@@ -14,26 +14,28 @@ from pathlib import Path
 
 MAX_BYTES = 2 * 1024 * 1024
 
-# Some clients (Antigravity) attach only ~60 tools per server, so each bot gets a fixed list.
-# No --profile keeps every tool for Claude Code and other clients.
+# Antigravity attaches only about 45 KB of tool schemas per server (compact JSON of name, description and
+# inputSchema) and drops the largest tools beyond that, so each bot gets a fixed list under PROFILE_BYTES,
+# measured after slim_schema(). No --profile keeps every tool, unchanged, for Claude Code and other clients.
+PROFILE_BYTES = 40_000
+_COMMON = {"list_personas", "list_form_works", "create_project", "create_unit", "get_context",
+           "get_fact_template", "submit_facts", "get_review_tasks", "submit_review", "submit_warning_judgment",
+           "save_publish_copy", "get_craft_skill", "import_material_folder", "generate_video_image",
+           "get_package", "get_execution", "claim_execution", "start_execution", "materialize_inputs",
+           "report_progress", "report_blocker", "submit_output", "reconcile_unknown"}
 PROFILES = {
-    # 沙克：文章、图卡、视频全链路；不含发布、搜索推广、账号指标。
-    "creator": frozenset({
-        "list_personas", "create_project", "create_unit", "list_form_works",
-        "get_context", "get_package", "get_execution",
-        "claim_execution", "start_execution", "materialize_inputs", "report_progress", "report_blocker",
-        "report_checkpoint", "submit_output", "mark_unknown", "reconcile_unknown", "request_human_review",
+    # 沙克做视频：导演稿、素材、配音、小样和成片任务。
+    "video": frozenset(_COMMON | {
+        "get_video_brief", "save_director_draft", "get_video_decision", "get_shot_slots",
+        "start_material_match", "get_material_match", "set_shot_materials", "submit_video_materials",
+        "generate_shot_image", "set_shot_first_frame", "generate_video_voiceover",
+        "list_ae_templates", "render_ae_template", "prepare_video_edit",
+    }),
+    # 沙克写长文、图卡、每日复盘，含平台生成阶段。
+    "article": frozenset(_COMMON | {
+        "get_article_brief", "save_article_draft", "get_article_decision", "prepare_daily_review", "propose_lesson",
         "get_stages", "start_run", "preview_stage", "run_stage", "get_stage_result", "get_stage_decision",
-        "find_capabilities", "use_capability",
-        "get_craft_skill", "list_ae_templates", "render_ae_template",
-        "start_material_match", "get_material_match", "accept_material_candidate", "start_material_autofill",
-        "import_material_folder", "submit_video_materials",
-        "get_video_brief", "save_director_draft", "get_video_decision", "set_shot_materials", "get_shot_slots",
-        "generate_video_voiceover", "prepare_video_edit", "generate_video_image",
-        "generate_shot_image", "set_shot_first_frame",
-        "get_article_brief", "save_article_draft", "get_article_decision", "save_publish_copy", "prepare_daily_review",
-        "get_fact_template", "submit_facts", "get_review_tasks", "submit_review", "submit_warning_judgment",
-        "propose_lesson",
+        "find_capabilities", "use_capability", "report_checkpoint", "mark_unknown", "request_human_review",
     }),
     # 小白：发布、账号指标、审阅和读取。
     "ops": frozenset({
@@ -47,6 +49,35 @@ PROFILES = {
         "list_promotion_subjects", "get_search_subject", "get_search_project", "get_search_review",
     }),
 }
+PROFILES["creator"] = PROFILES["video"]  # the name Antigravity was first configured with
+
+
+def slim_schema(value):
+    """Drop what the model does not need to call a tool; the platform still validates every argument.
+
+    Removes generated property titles, the JavaScript safe-integer maximum and regex patterns, and turns
+    optional `anyOf: [X, null]` with default null into plain X.
+    """
+    if isinstance(value, list):
+        return [slim_schema(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    out = {key: slim_schema(item) for key, item in value.items()
+           if not (key in {"title", "pattern"} and isinstance(item, str)) and not (key == "maximum" and item == 9007199254740991)}
+    options = out.get("anyOf")
+    if (isinstance(options, list) and len(options) == 2 and {"type": "null"} in options
+            and "default" in out and out["default"] is None):
+        other = next(item for item in options if item != {"type": "null"})
+        if isinstance(other, dict):
+            out.pop("anyOf")
+            out.pop("default")
+            out = {**other, **out}
+    return out
+
+
+def profile_bytes(tools: list[dict]) -> int:
+    return sum(len(json.dumps({"name": t.get("name"), "description": t.get("description"), "inputSchema": t.get("inputSchema")},
+                              ensure_ascii=False, separators=(",", ":")).encode()) for t in tools)
 
 
 def refuse_call(message: dict, allowed: frozenset | None) -> dict | None:
@@ -66,7 +97,8 @@ def filter_tools(message: dict, result: dict, allowed: frozenset | None) -> dict
         return result
     tools = result["result"].get("tools")
     if isinstance(tools, list):
-        result["result"]["tools"] = [t for t in tools if isinstance(t, dict) and t.get("name") in allowed]
+        result["result"]["tools"] = [{**t, "inputSchema": slim_schema(t.get("inputSchema"))}
+                                     for t in tools if isinstance(t, dict) and t.get("name") in allowed]
     return result
 
 
