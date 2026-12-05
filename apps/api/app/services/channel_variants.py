@@ -805,7 +805,7 @@ def _evidence_check(db: Session, row: ChannelVariantRevision, assets: list[dict]
         except AdapterUnavailable:
             source_projection = None
         if (source_projection is None or
-                {key: value for key, value in source_projection.items() if key != "declarations"} != content_without_declarations):
+                {key: value for key, value in source_projection.items() if key not in presentation} != content_without_declarations):
             if (master.edit_summary_json or {}).get("search_context_snapshot"):
                 from .search_promotion import version_fact_check
 
@@ -818,7 +818,7 @@ def _evidence_check(db: Session, row: ChannelVariantRevision, assets: list[dict]
                 adapter, _ = executable_adapter_for(db, master.payload_schema, row.channel_id, row.content_form)
                 source_projection = adapter.adapt({**master.payload_json, "_target_question": row.payload_json["question"]} if row.payload_schema == "zhihu.answer.v1" else master.payload_json, asset_refs=assets, evidence_refs=inherited)
                 if (inherited == evidence and
-                        {key: value for key, value in source_projection.items() if key != "declarations"} == content_without_declarations):
+                        {key: value for key, value in source_projection.items() if key not in presentation} == content_without_declarations):
                     return "pass", {"reasons": [], "coverage": {"exact_refs": "verified", "semantic_claims": "source_equivalent",
                                                             "declarations": declaration_coverage, "ref_count": len(evidence)}}
             except (HTTPException, AdapterUnavailable):

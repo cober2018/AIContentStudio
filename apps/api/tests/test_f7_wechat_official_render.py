@@ -160,9 +160,11 @@ def test_text_adapter_maps_only_proven_source_image_blocks_and_exact_refs():
     ]}}
     adapter = TextChannelAdapter("wechat", "article")
     mapped = adapter.adapt(source, asset_refs=assets, evidence_refs=[])
-    assert mapped["blocks"][1] == content["blocks"][1]
-    assert [block["id"] for block in mapped["blocks"]] == ["b1", "img1", "b2"]
-    assert adapter.package_projection(mapped, asset_refs=assets)["text"] == content["title"] + "\n\n前文\n\n图注 & 原文\n\n后文"
+    # The body is the styled article HTML; its visible blocks are derived from that HTML.
+    assert mapped["html_template"].count('src="aics-resource:img1"') == 1
+    assert [block["id"] for block in mapped["blocks"]] == ["html-text-0", "img1", "html-text-2"]
+    assert mapped["blocks"][1] == {**content["blocks"][1], "text": ""}
+    assert mapped["blocks"][2]["text"] == "图注 & 原文\n\n后文"
     bad = deepcopy(assets)
     bad[1]["material_revision_id"] = 9
     with pytest.raises(AdapterUnavailable):

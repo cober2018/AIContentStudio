@@ -77,6 +77,25 @@ FIRST_BATCH: dict[tuple[str, str], AdapterContract] = {
 _EXECUTABLE_ADAPTERS: dict[tuple[str, str], ChannelAdapter] = {}
 
 
+def _adapt_wechat_article_html(source: dict, asset_refs: list[dict], evidence_refs: list[dict]) -> dict:
+    from .channel_variant_documents import VariantDocumentError, canonical_payload
+    from .wechat_official_render import original_html_blocks, render_article_html
+
+    if evidence_refs:
+        raise AdapterUnavailable("source_citations_require_explicit_mapping")
+    for block in source["document"]["blocks"]:
+        if block["type"] in {"image", "chart"}:
+            ref = next((ref for ref in asset_refs if ref.get("role") == "inline_image" and ref.get("slot_key") == block["id"]), None)
+            if ref is None or ref.get("material_revision_id") != block["material_revision_id"]:
+                raise AdapterUnavailable("source_refs_require_explicit_mapping")
+    template = render_article_html(source["document"])
+    try:
+        proposal = {"title": source["title"], "blocks": original_html_blocks(template), "html_template": template}
+        return canonical_payload("wechat.article.v1", proposal, asset_refs=asset_refs, evidence_refs=evidence_refs)
+    except (ValueError, VariantDocumentError) as exc:
+        raise AdapterUnavailable("adapted_payload_invalid") from exc
+
+
 def _adapt_modern_text(schema: str, source_payload: dict, asset_refs: list[dict], evidence_refs: list[dict]) -> dict:
     from .channel_variant_documents import VariantDocumentError, canonical_payload
     from .text_documents import TextDocumentError
@@ -228,6 +247,9 @@ class TextChannelAdapter:
         except TextDocumentError as exc:
             raise AdapterUnavailable("invalid_source_document") from exc
         blocks = source["document"]["blocks"]
+        if official_article and blocks and not source["document"]["citations"]:
+            # Headings, lead cards and marks keep their layout: the body is the same HTML the review preview shows.
+            return _adapt_wechat_article_html(source, asset_refs, evidence_refs)
         if not blocks or any((block["type"] != "paragraph" and not (official_article and block["type"] == "image"))
                              or block["type"] == "paragraph" and any(run["marks"] for run in block["content"]) for block in blocks):
             raise AdapterUnavailable("source_structure_requires_explicit_mapping")

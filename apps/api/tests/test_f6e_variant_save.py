@@ -689,7 +689,7 @@ def test_wechat_article_cover_is_exact_project_visible_media_and_revocation_bloc
         "expected_source_payload_hash": master["payload_hash"], "expected_source_context_hash": master["context_hash"],
         "channel_id": "wechat", "content_form": "article", "idempotency_key": "wechat-cover-1",
         "source_kind": "deterministic_adapt",
-        "payload": {"title": "原稿", "blocks": [{"id": "b1", "order": 0, "kind": "paragraph", "text": "有来源的原文"}]},
+        "payload": _wechat_article(master),
         "asset_refs": [cover],
     }
     invalid = client.post(path, json={**body, "idempotency_key": "wrong-cover", "asset_refs": [{**cover, "content_hash_snapshot": "f" * 64}]}, headers=headers)
@@ -918,3 +918,10 @@ def test_later_variant_check_blocker_for_same_input_outranks_old_pass(client, db
     assert latest["report"]["reasons"] == ["later_blocker"]
     assert latest["id"] != old["id"]
     assert current["ready"] is False
+
+
+def _wechat_article(master: dict) -> dict:
+    """The deterministic WeChat adaptation is the styled article HTML, so derive it like the platform does."""
+    from app.services.channel_adapters import TextChannelAdapter
+
+    return TextChannelAdapter("wechat", "article").adapt(master["payload"], asset_refs=[], evidence_refs=[])

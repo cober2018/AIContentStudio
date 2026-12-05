@@ -141,6 +141,30 @@ def get_master_revision(project_id: int, unit_id: int, master_id: int, db: Sessi
     return get_revision(db, project_id, unit_id, master_id, user)
 
 
+@router.get("/content-projects/{project_id}/units/{unit_id}/master-revisions/{master_id}/wechat-preview")
+def get_wechat_preview(project_id: int, unit_id: int, master_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """The WeChat article body exactly as the draft box gets it; the page swaps image placeholders for local bytes."""
+    from ..models import MaterialRevision
+    from ..services.text_documents import TextDocumentError, canonical_payload
+    from ..services.wechat_official_render import render_article_html
+
+    get_revision(db, project_id, unit_id, master_id, user)
+    row = db.get(ContentMasterRevision, master_id)
+    if row.payload_schema != "text.master.v2":
+        raise HTTPException(422, {"code": "wechat_preview_text_only"})
+    try:
+        payload = canonical_payload(row.payload_json)
+    except TextDocumentError:
+        raise HTTPException(422, {"code": "wechat_preview_document_invalid"}) from None
+    images = []
+    for block in payload["document"]["blocks"]:
+        if block["type"] in {"image", "chart"}:
+            revision = db.get(MaterialRevision, block["material_revision_id"])
+            images.append({"key": block["id"], "material_revision_id": block["material_revision_id"],
+                           "material_id": revision.material_id if revision else None, "alt_text": block.get("alt_text", "")})
+    return {"title": payload["title"], "html": render_article_html(payload["document"]), "images": images}
+
+
 @router.get("/content-projects/{project_id}/units/{unit_id}/master-revisions/{master_id}/text-v2-upgrade-preview")
 def get_text_upgrade_preview(project_id: int, unit_id: int, master_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     return preview_text_upgrade(db, project_id, unit_id, master_id, user)

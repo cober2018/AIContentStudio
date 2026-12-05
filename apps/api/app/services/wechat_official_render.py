@@ -42,7 +42,10 @@ def original_html_blocks(content: str) -> list[dict]:
                       "border-radius", "box-shadow", "color", "display", "font-family", "font-size", "font-style",
                       "font-weight", "line-height", "list-style", "margin", "margin-top", "margin-bottom",
                       "margin-left", "margin-right", "max-width", "padding", "padding-top", "padding-bottom",
-                      "padding-left", "padding-right", "text-align", "width", "height", "vertical-align"}
+                      "padding-left", "padding-right", "text-align", "width", "height", "vertical-align",
+                      "overflow-x", "overflow-wrap",
+                      # WeChat keeps these (checked on a published 知数Talk article, 2026-12-06); url() stays refused.
+                      "background-image", "background-size", "background-position", "background-repeat"}
 
     class Parser(HTMLParser):
         def __init__(self):
@@ -77,7 +80,7 @@ def original_html_blocks(content: str) -> list[dict]:
                             raise ValueError("official_html_unsafe")
                         prop, css_value = (part.strip().lower() for part in declaration.split(":", 1))
                         if (prop not in css_properties or not css_value or ":" in css_value
-                                or any(function not in {"rgb", "rgba"} for function in re.findall(r"([a-z-]+)\s*\(", css_value))
+                                or any(function not in {"rgb", "rgba", "linear-gradient"} for function in re.findall(r"([a-z-]+)\s*\(", css_value))
                                 or prop == "list-style" and css_value not in {"none", "disc", "circle", "square", "decimal", "inside", "outside"}):
                             raise ValueError("official_html_unsafe")
             if tag == "img":
@@ -129,6 +132,109 @@ def original_html_blocks(content: str) -> list[dict]:
     if parser.stack or not 1 <= len(parser.blocks) <= 200 or sum(len(b.get("text", "")) for b in parser.blocks) > 20000:
         raise ValueError("official_html_unsafe")
     return parser.blocks
+
+
+# 知数Talk 已发表文章用 WeWrite tech-modern 主题推送；数值照它的内联产物取（微信正文保留渐变线，已在已发表文章上核对）。
+_MONO = "'SFMono-Regular', Consolas, Menlo, Courier, monospace"
+_ARTICLE_STYLE = {
+    "h1": "font-size: 26px; font-weight: 700; color: #1a1a1a; margin: 32px 0 16px 0; padding: 8px 0 8px 14px; border-left: 5px solid #7c3aed; line-height: 1.4",
+    "h2": "font-size: 22px; font-weight: 700; color: #1a1a1a; margin: 28px 0 14px 0; padding-bottom: 10px; border-bottom: 2px solid transparent; background-image: linear-gradient(90deg, #7c3aed 0%, #3b82f6 50%, transparent 50%); background-size: 100% 2px; background-position: 0 100%; background-repeat: no-repeat; line-height: 1.4",
+    "h3": "font-size: 18px; font-weight: 600; color: #333333; margin: 24px 0 12px 0; padding-left: 12px; border-left: 3px solid #7c3aed; line-height: 1.4",
+    "h4": "font-size: 16px; font-weight: 600; color: #333333; margin: 20px 0 10px 0; line-height: 1.4",
+    "p": "font-size: 16px; line-height: 1.8; color: #333333; margin: 12px 0; overflow-wrap: break-word",
+    "li": "font-size: 16px; line-height: 1.8; color: #333333; margin: 6px 0; overflow-wrap: break-word",
+    "bullet": "color: #7c3aed; margin-right: 6px",
+    "strong": "font-weight: 700; color: #7c3aed",
+    "em": "font-style: italic",
+    "code": f"font-family: {_MONO}; font-size: 14px; background-color: #f5f5f5; color: #e83e8c; padding: 2px 6px; border-radius: 4px",
+    "link": "color: #3b82f6",
+    "pre": f"font-family: {_MONO}; font-size: 14px; background-color: #282c34; color: #abb2bf; padding: 16px; border-radius: 8px; margin: 16px 0; line-height: 1.6; overflow-x: auto",
+    "quote": "border-left: 4px solid #7c3aed; background-color: #f8f5ff; margin: 16px 0; padding: 12px 16px; border-radius: 0 8px 8px 0; color: #333333",
+    "quote_p": "font-size: 16px; line-height: 1.8; color: #333333; margin: 8px 0; overflow-wrap: break-word",
+    "attribution": "font-size: 14px; line-height: 1.6; color: #666666; margin: 8px 0 0 0; text-align: right",
+    "callout_p": "font-size: 15px; line-height: 1.7; color: #333333; margin: 0 0 8px 0; overflow-wrap: break-word",
+    "hr": "border: none; height: 2px; background-image: linear-gradient(90deg, #7c3aed, #3b82f6, transparent); margin: 24px 0",
+    "figure": "margin: 24px 0; text-align: center",
+    "img": "width: 100%; max-width: 100%; height: auto; display: block; margin: 0 auto; border-radius: 8px",
+    "caption": "font-size: 14px; line-height: 1.6; color: #666666; margin: 8px 0 0 0; text-align: center",
+}
+# 照 WeWrite 的 callout 配色：info 蓝、note 绿、warning 橙。
+_CALLOUT = {"info": ("#2563eb", "#eff6ff"), "note": ("#059669", "#ecfdf5"), "warning": ("#d97706", "#fffbeb")}
+
+
+def _article_runs(runs: list[dict]) -> str:
+    out = []
+    for run in runs:
+        text = html.escape(run["text"], quote=True).replace("\n", "<br>")
+        for mark in reversed(run["marks"]):
+            tag, style = {"bold": ("strong", "strong"), "italic": ("em", "em"), "code": ("code", "code"), "link": ("span", "link")}[mark["type"]]
+            text = f'<{tag} style="{_ARTICLE_STYLE[style]}">{text}</{tag}>'
+        out.append(text)
+    return "".join(out)
+
+
+def _split_lines(runs: list[dict]) -> list[list[dict]]:
+    """Split runs at newlines so each line of a lead card becomes its own paragraph."""
+    lines: list[list[dict]] = [[]]
+    for run in runs:
+        parts = run["text"].split("\n")
+        for index, part in enumerate(parts):
+            if index:
+                lines.append([])
+            if part:
+                lines[-1].append({"text": part, "marks": run["marks"]})
+    return [line for line in lines if line]
+
+
+def render_article_html(document: dict) -> str:
+    """One WeChat article body for a studio.text.document.v1: inline styles only, images as aics-resource placeholders.
+
+    The review preview and the draft-box push both use this output, so the reviewer sees what readers get.
+    """
+    s = _ARTICLE_STYLE
+    parts = []
+    for block in document["blocks"]:
+        kind = block["type"]
+        if kind == "heading":
+            level = block["level"]
+            parts.append(f'<h{level} style="{s[f"h{level}"]}">{_article_runs(block["content"])}</h{level}>')
+        elif kind == "paragraph":
+            if block["content"]:
+                parts.append(f'<p style="{s["p"]}">{_article_runs(block["content"])}</p>')
+        elif kind == "quote":
+            body = f'<p style="{s["quote_p"]}">{_article_runs(block["content"])}</p>'
+            if block.get("attribution"):
+                body += f'<p style="{s["attribution"]}">—— {html.escape(block["attribution"], quote=True)}</p>'
+            parts.append(f'<blockquote style="{s["quote"]}">{body}</blockquote>')
+        elif kind == "callout":
+            color, background = _CALLOUT[block["tone"]]
+            lines = _split_lines(block["content"])
+            inner = []
+            for index, line in enumerate(lines):
+                if index == 0 and len(lines) > 1:  # 多行导读卡：第一行是卡片标题
+                    inner.append(f'<p style="font-size: 15px; font-weight: 700; line-height: 1.7; color: {color}; margin: 0 0 8px 0">{_article_runs(line)}</p>')
+                else:
+                    style = s["callout_p"] if index < len(lines) - 1 else s["callout_p"].replace("margin: 0 0 8px 0", "margin: 0")
+                    inner.append(f'<p style="{style}">{_article_runs(line)}</p>')
+            parts.append(f'<section style="background-color: {background}; border-left: 4px solid {color}; padding: 14px 16px; border-radius: 4px; margin: 16px 0">{"".join(inner)}</section>')
+        elif kind in {"bullet_list", "ordered_list"}:
+            items = []
+            for index, item in enumerate(block["items"], 1):
+                marker = "•" if kind == "bullet_list" else f"{index}."
+                items.append(f'<p style="{s["li"]}"><span style="{s["bullet"]}">{marker}</span>{_article_runs(item["content"])}</p>')
+            parts.append(f'<section style="margin: 12px 0">{"".join(items)}</section>')
+        elif kind == "code":
+            code = html.escape(block["code"], quote=True).replace("\n", "<br>")
+            parts.append(f'<pre style="{s["pre"]}"><code>{code}</code></pre>')
+        elif kind == "divider":
+            parts.append(f'<hr style="{s["hr"]}">')
+        elif kind in {"image", "chart"}:
+            alt = html.escape(block.get("alt_text", ""), quote=True)
+            figure = f'<img src="aics-resource:{block["id"]}" alt="{alt}" style="{s["img"]}">'
+            if block.get("caption"):
+                figure += f'<figcaption style="{s["caption"]}">{html.escape(block["caption"], quote=True)}</figcaption>'
+            parts.append(f'<figure style="{s["figure"]}">{figure}</figure>')
+    return "".join(parts)
 
 
 def validate_draft_render_bound(render: dict) -> int:

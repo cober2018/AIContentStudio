@@ -655,11 +655,15 @@ def test_v5_three_text_series_freeze_then_approve_and_authorize_in_reverse_order
                                             origin="system_library", status="active"))
     db_session.commit()
     variants = f"/api/v1/content-projects/{project}/units/{unit}/channel-variants"
-    wechat = client.post(variants, json={"variant_key": "wechat.article.primary", "expected_revision": 0,
-        "source_master_revision_id": master["id"], "expected_source_payload_hash": master["payload_hash"],
-        "expected_source_context_hash": master["context_hash"], "channel_id": "wechat", "content_form": "article",
+    source = {"source_master_revision_id": master["id"], "expected_source_payload_hash": master["payload_hash"],
+              "expected_source_context_hash": master["context_hash"], "channel_id": "wechat", "content_form": "article"}
+    adapted = client.post(f"{variants}/adapt-preview", json=source, headers=HEADERS)
+    assert adapted.status_code == 200, adapted.text
+    # The article body is the styled WeChat HTML the review page previews.
+    assert adapted.json()["payload"]["html_template"].startswith('<p style="font-size: 16px')
+    wechat = client.post(variants, json={"variant_key": "wechat.article.primary", "expected_revision": 0, **source,
         "idempotency_key": "wechat.article.primary", "source_kind": "deterministic_adapt",
-        "payload": {"title": "有来源的观点", "blocks": [{"id": "b1", "order": 0, "kind": "paragraph", "text": "这是观点"}]},
+        "payload": adapted.json()["payload"],
         "asset_refs": [{"material_revision_id": cover.id, "content_hash_snapshot": cover.content_hash,
                         "role": "cover", "slot_key": "cover", "sort_order": 0, "placement": {"usage": "cover"}}]}, headers=HEADERS)
     assert wechat.status_code == 201, wechat.text
@@ -983,7 +987,7 @@ def test_v5_wechat_package_uses_exact_cover_and_blocks_revoked_rights(client, db
         "source_master_revision_id": master["id"], "expected_source_payload_hash": master["payload_hash"],
         "expected_source_context_hash": master["context_hash"], "channel_id": "wechat", "content_form": "article",
         "idempotency_key": "wechat.article.primary", "source_kind": "deterministic_adapt",
-        "payload": {"title": "有来源的观点", "blocks": [{"id": "b1", "order": 0, "kind": "paragraph", "text": "这是观点"}]},
+        "payload": _wechat_article(master),
         "asset_refs": [{"material_revision_id": revision.id, "content_hash_snapshot": revision.content_hash,
                         "role": "cover", "slot_key": "cover", "sort_order": 0, "placement": {"usage": "cover"}}],
     }, headers=HEADERS)
@@ -997,7 +1001,9 @@ def test_v5_wechat_package_uses_exact_cover_and_blocks_revoked_rights(client, db
     candidate = frozen.json()
     official = candidate["manifest"]["official_render"]
     assert official["schema"] == "wechat.official.article.v1"
-    assert official["html_template"] == '<p data-block-id="b1">这是观点</p>'
+    # The draft-box body is the same styled HTML the review page previews.
+    assert official["html_template"] == _wechat_article(master)["html_template"]
+    assert official["renderer_version"] == "3" and 'style="font-size: 16px' in official["html_template"]
     assert official["asset_slots"][0]["material_revision_id"] == revision.id
     from app.services.project_review_projection import candidate_preview
 
@@ -1159,7 +1165,7 @@ def test_f7_v5_wechat_verified_projection_precedes_attempt_and_uses_frozen_bytes
         "source_master_revision_id": master["id"], "expected_source_payload_hash": master["payload_hash"],
         "expected_source_context_hash": master["context_hash"], "channel_id": "wechat", "content_form": "article",
         "idempotency_key": "wechat.article.primary", "source_kind": "deterministic_adapt",
-        "payload": {"title": "有来源的观点", "blocks": [{"id": "b1", "order": 0, "kind": "paragraph", "text": "这是观点"}]},
+        "payload": _wechat_article(master),
         "asset_refs": [{"material_revision_id": revision.id, "content_hash_snapshot": revision.content_hash,
                         "role": "cover", "slot_key": "cover", "sort_order": 0, "placement": {"usage": "cover"}}],
     }, headers=HEADERS)
@@ -1355,3 +1361,10 @@ def test_v5_structured_diff_identifies_order_and_content_changes_without_fake_te
     assert {row["id"]: row["changes"] for row in changes} == {
         "b": ["move"], "a": ["move", "modify"], "c": ["add"],
     }
+
+
+def _wechat_article(master: dict) -> dict:
+    """The deterministic WeChat adaptation is the styled article HTML, so derive it like the platform does."""
+    from app.services.channel_adapters import TextChannelAdapter
+
+    return TextChannelAdapter("wechat", "article").adapt(master["payload"], asset_refs=[], evidence_refs=[])

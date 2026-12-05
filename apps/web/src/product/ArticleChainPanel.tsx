@@ -144,8 +144,62 @@ function BlockImage({ block, materialId }: { block: DocBlock; materialId?: numbe
   </figure>;
 }
 
+type WechatPreview = { title: string; html: string; images: { key: string; material_id: number | null; material_revision_id: number }[] };
+
+async function dataUrl(materialId: number, revisionId: number): Promise<string> {
+  const response = await fetch(`/api/v1/materials/${materialId}/revisions/${revisionId}/raw`, { headers: { "X-Studio-User": currentUser() } });
+  if (!response.ok) return "";
+  const blob = await response.blob();
+  return await new Promise(resolve => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => resolve(""); reader.readAsDataURL(blob); });
+}
+
+// WeChat's article page on a phone: 16px side gutters, title above the body.
+function phoneDocument(title: string, body: string) {
+  const escaped = title.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0;background:#fff;}body{padding:20px 20px 40px;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;font-size:16px;line-height:1.6;color:#333;-webkit-text-size-adjust:100%;}h1.wx-title{font-size:22px;line-height:1.4;font-weight:500;color:#222;margin:0 0 22px;}</style></head><body><h1 class="wx-title">${escaped}</h1><div id="js_content">${body}</div></body></html>`;
+}
+
+// The draft-box body itself, only image placeholders swapped for this Mac's bytes; no scripts run inside.
+function WechatPhonePreview({ base, masterId }: { base: string; masterId: number }) {
+  const [width, setWidth] = useState<375 | 390>(375);
+  const [doc, setDoc] = useState("");
+  const preview = useQuery({ queryKey: ["wechat-preview", currentUser(), base, masterId], retry: false,
+    queryFn: () => api.get<WechatPreview>(`${base}/master-revisions/${masterId}/wechat-preview`) });
+  useEffect(() => {
+    let alive = true;
+    const data = preview.data;
+    if (!data) return;
+    void Promise.all(data.images.map(async image => [image.key, image.material_id ? await dataUrl(image.material_id, image.material_revision_id) : ""] as const)).then(pairs => {
+      let html = data.html;
+      for (const [key, url] of pairs) html = html.split(`src="aics-resource:${key}"`).join(`src="${url}"`);
+      if (alive) setDoc(phoneDocument(data.title, html));
+    });
+    return () => { alive = false; };
+  }, [preview.data]);
+  if (preview.error) return <ErrorBanner message={errorText(preview.error)} />;
+  return <div className="space-y-2">
+    <div className="flex items-center gap-2 text-xs text-slate-500">
+      <span>手机宽度</span>
+      {([375, 390] as const).map(value => <button key={value} type="button" onClick={() => setWidth(value)} className={`rounded border px-2 py-0.5 ${width === value ? "border-slate-900 text-slate-900" : "border-slate-200"}`}>{value}px</button>)}
+      <span className="ml-auto">和推到公众号草稿箱的正文是同一份</span>
+    </div>
+    <div className="mx-auto rounded-[28px] border-8 border-slate-800 bg-white shadow" style={{ width: width + 16 }}>
+      {doc ? <iframe title="公众号手机预览" sandbox="" srcDoc={doc} style={{ width, height: 720, border: 0, display: "block", borderRadius: 20 }} /> : <div style={{ width, height: 720 }} className="flex items-center justify-center text-xs text-slate-400">读取正文和插图…</div>}
+    </div>
+  </div>;
+}
+
 // The current draft as the reader will see it, so it can be judged here before adopting.
 function CurrentDraft({ projectId, unitId, masterId }: { projectId: number; unitId: number; masterId: number }) {
+  const [view, setView] = useState<"phone" | "blocks">("phone");
+  const base = `/content-projects/${projectId}/units/${unitId}`;
+  const tabs = <div className="mb-3 flex gap-2 text-xs">{([["phone", "公众号手机预览"], ["blocks", "按段查看"]] as const).map(([value, label]) =>
+    <button key={value} type="button" onClick={() => setView(value)} className={`rounded-full border px-3 py-1 ${view === value ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 text-slate-600"}`}>{label}</button>)}</div>;
+  if (view === "phone") return <section aria-label="当前稿件" className="rounded-xl border border-slate-200 bg-white p-5 text-sm">{tabs}<WechatPhonePreview base={base} masterId={masterId} /></section>;
+  return <BlockDraft projectId={projectId} unitId={unitId} masterId={masterId} tabs={tabs} />;
+}
+
+function BlockDraft({ projectId, unitId, masterId, tabs }: { projectId: number; unitId: number; masterId: number; tabs: React.ReactNode }) {
   const master = useQuery({ queryKey: ["article-master", currentUser(), projectId, unitId, masterId], retry: false,
     queryFn: () => api.get<{ payload: { title?: string; document?: { blocks?: DocBlock[] } } }>(`/content-projects/${projectId}/units/${unitId}/master-revisions/${masterId}`) });
   const assets = useQuery({ queryKey: ["article-master-assets", currentUser(), projectId], retry: false,
@@ -155,6 +209,7 @@ function CurrentDraft({ projectId, unitId, masterId }: { projectId: number; unit
   const materials = new Map((assets.data || []).map(item => [item.material_revision_id, item.material_id]));
   const blocks = master.data?.payload?.document?.blocks;
   return <section aria-label="当前稿件" className="rounded-xl border border-slate-200 bg-white p-5 text-sm">
+    {tabs}
     <p className="text-xs text-slate-500">当前稿件</p>
     {master.data?.payload?.title && <h3 className="mt-1 text-xl font-semibold text-slate-900">{master.data.payload.title}</h3>}
     {blocks ? <div className="mt-3 leading-relaxed text-slate-800">{blocks.map(block => {

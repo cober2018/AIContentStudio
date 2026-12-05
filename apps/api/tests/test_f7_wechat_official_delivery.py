@@ -61,7 +61,6 @@ def ready(client, db_session, tmp_path, monkeypatch, request):
     db_session.add(revision)
     db_session.flush()
     db_session.add(ProjectMaterialReference(project_id=project, material_revision_id=revision.id, origin="system_library", status="active"))
-    blocks = [{"id": "b1", "order": 0, "kind": "paragraph", "text": "这是观点"}]
     asset_refs = [{"material_revision_id": revision.id, "content_hash_snapshot": revision.content_hash,
                    "role": "cover", "slot_key": "cover", "sort_order": 0, "placement": {"usage": "cover"}}]
     inline = None
@@ -78,7 +77,6 @@ def ready(client, db_session, tmp_path, monkeypatch, request):
         db_session.add(inline)
         db_session.flush()
         db_session.add(ProjectMaterialReference(project_id=project, material_revision_id=inline.id, origin="system_library", status="active"))
-        blocks.append({"id": "img1", "order": 1, "kind": "image", "image_ref_key": "img1", "text": "批准的图注", "alt_text": "批准的图片"})
         asset_refs.append({"material_revision_id": inline.id, "content_hash_snapshot": inline.content_hash,
             "role": "inline_image", "slot_key": "img1", "sort_order": 1, "placement": {"usage": "inline", "block_id": "img1"}})
     db_session.commit()
@@ -97,16 +95,18 @@ def ready(client, db_session, tmp_path, monkeypatch, request):
         assert source.status_code == 200, source.text
         master = source.json()
         assert client.post(f"{master_path}/{master['id']}/checks", headers=HEADERS).status_code == 200
-        preview = client.post(f"{variants}/adapt-preview", json={"source_master_revision_id": master["id"],
-            "expected_source_payload_hash": master["payload_hash"], "expected_source_context_hash": master["context_hash"],
-            "channel_id": "wechat", "content_form": "article"}, headers=HEADERS)
-        assert preview.status_code == 200, preview.text
-        blocks, asset_refs = preview.json()["payload"]["blocks"], preview.json()["asset_refs"]
+    # The deterministic adaptation is the styled article HTML, so take it from the platform.
+    preview = client.post(f"{variants}/adapt-preview", json={"source_master_revision_id": master["id"],
+        "expected_source_payload_hash": master["payload_hash"], "expected_source_context_hash": master["context_hash"],
+        "channel_id": "wechat", "content_form": "article"}, headers=HEADERS)
+    assert preview.status_code == 200, preview.text
+    adapted = preview.json()["payload"]
+    asset_refs = preview.json()["asset_refs"] if inline else asset_refs
     variant = client.post(variants, json={"variant_key": "wechat.article.primary", "expected_revision": 0,
         "source_master_revision_id": master["id"], "expected_source_payload_hash": master["payload_hash"],
         "expected_source_context_hash": master["context_hash"], "channel_id": "wechat", "content_form": "article",
         "idempotency_key": "official-delivery", "source_kind": "deterministic_adapt",
-        "payload": {"title": "有来源的观点", "blocks": blocks}, "asset_refs": asset_refs}, headers=HEADERS)
+        "payload": adapted, "asset_refs": asset_refs}, headers=HEADERS)
     assert variant.status_code == 201, variant.text
     checks = client.post(f"{variants}/{variant.json()['id']}/checks", headers=HEADERS).json()
     assert checks["ready"], json.dumps(checks, ensure_ascii=False)
